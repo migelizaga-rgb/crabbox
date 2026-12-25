@@ -323,10 +323,33 @@ func (b *spritesBackend) releaseFixed(ctx context.Context, claim core.LeaseClaim
 	err := core.DeleteFixedResource(ctx, fixedSpriteKind, claim, core.FixedLeaseOperations[spritesInfo]{
 		Release:      &core.FixedReleasePolicy{SkipTerminalObservation: true},
 		ObserveExact: b.observeFixedSprite,
-		DeleteExact: func(_ context.Context, tx *core.FixedTransaction, sprite spritesInfo) error {
-			// The API has no immutable-ID or conditional DELETE. Never turn
-			// identity attestation followed by name deletion into ownership.
-			return core.Exit(4, "Sprites cannot safely delete fixed lease %s: the API only deletes by mutable name; perform manual cleanup of Sprite %q (recorded ID %q) in organization %q, then retry stop to confirm absence; claim retained", tx.Claim.LeaseID, sprite.Name, tx.Claim.CloudImmutableID, tx.Claim.Labels[fixedSpriteOrganizationKV])
+		DeleteExact: func(ctx context.Context, tx *core.FixedTransaction, sprite spritesInfo) error {
+			// Sprites only deletes by name, so re-attest the recorded ID, nonce and
+			// organization immediately before. A same-name replacement created between
+			// this check and the DELETE is an accepted residual risk of this build.
+			current, err := b.client.GetSprite(ctx, sprite.Name)
+			if isSpritesNotFound(err) {
+				return nil
+			}
+			if err != nil {
+				return spritesError("get sprite", err)
+			}
+			if current.ID != sprite.ID {
+				return core.Exit(4, "lease_id_conflict: sprite %q was replaced before deletion; claim retained", sprite.Name)
+			}
+			if err := validateFixedSprite(*tx.Claim, current); err != nil {
+				return err
+			}
+			if err := b.client.DeleteSprite(ctx, current.Name); err != nil && !isSpritesNotFound(err) {
+				return spritesError("delete sprite", err)
+			}
+			if _, err := b.client.GetSprite(ctx, current.Name); !isSpritesNotFound(err) {
+				if err == nil {
+					err = fmt.Errorf("sprite %q still exists after deletion", current.Name)
+				}
+				return spritesError("confirm sprite deletion", err)
+			}
+			return nil
 		},
 	}, b.now)
 	if err != nil {

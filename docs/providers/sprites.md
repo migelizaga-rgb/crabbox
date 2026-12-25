@@ -162,10 +162,11 @@ Reuse validates the saved API endpoint, immutable Sprite ID, organization,
 and lease ownership before installing keys or running bootstrap. A replacement
 Sprite with the same name is not silently adopted, even with `--reclaim`.
 
-Plain `status` and `inspect` remain API-only: they do not wake the Sprite,
-generate keys, install packages, or start services. They report the provider
-state with `ready=false`. `status --wait` opts into probing SSH with the existing
-key and can wake the Sprite, but never bootstraps it. Use normal reuse such as
+Plain `status` and `inspect` do not wake the Sprite, generate keys, install
+packages, or start services. They probe SSH with the existing key only when the
+API already reports the Sprite running, and otherwise report `ready=false`.
+`status --wait` opts into probing in any state and can wake the Sprite, but never
+bootstraps it. Use normal reuse such as
 `run --id <slug>` when SSH bootstrap needs to be retried.
 
 Status and list project native identity and state without inventing creation
@@ -238,13 +239,11 @@ missing. Failed or ambiguous observations retain the claim; a confirmed
 absence can settle even an interrupted create without recreating it.
 
 The API currently exposes only deletion by mutable name, with no immutable-ID
-or conditional DELETE. Crabbox therefore refuses to delete a live fixed Sprite,
-even after verifying its recorded ID, and retains its claim. The error identifies
-the name, recorded ID, and organization for manual cleanup. Inspect that resource
-in the recorded organization and remove it through the provider's own controls;
-then run `crabbox stop --provider sprites <lease-id>` again. Crabbox confirms
-absence in the same organization before recording a `released` tombstone.
-Never delete a same-name replacement whose immutable ID differs.
+or conditional DELETE. This build re-reads the Sprite immediately before the
+DELETE and proceeds only when its recorded ID, organization, labels, and nonce
+all match, then confirms absence before recording a `released` tombstone. A
+mismatch refuses and retains the claim. A same-name replacement created between
+that check and the DELETE remains a residual risk.
 
 Raw names and `spr_`-prefixed names enforce the same fixed-lease nonce and
 identity checks. After confirmed absence, the retained tombstone prevents lease
